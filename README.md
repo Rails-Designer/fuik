@@ -142,8 +142,25 @@ Fuik.configure do |config|
   # config.events_controller_parent = "AdministrationController"
   # config.providers_allowed = %w[stripe github postmark]
   # config.dashboard_enabled = Rails.env.development? || Rails.env.test?
+
+  # config.event_retention = 30.days  # nil keeps events forever
+  # config.cleanup_batch_size = 1_000
+  # config.cleanup_pause = 0  # seconds between batches
 end
 ```
+
+
+### Retention
+
+Fuik does not run cleanup after itself automatically. Have your scheduler of choice run `Fuik::CleanupJob`, or call `Fuik::WebhookEvent.cleanup` directly from cron:
+
+```bash
+bin/rails runner 'Fuik::WebhookEvent.cleanup'
+```
+
+Without this, events are kept indefinitely. `config.event_retention` defaults to `30.days`; set it to `nil` to keep events forever even when cleanup runs.
+
+Cleanup deletes in batches (`config.cleanup_batch_size`, default `1_000`) so large tables are pruned in short transactions with progress kept after an interruption. `config.cleanup_pause` (default `0`) sleeps between batches; use `0.05`–`0.1` on SQLite to let other writers acquire the lock.
 
 
 ### Custom job class

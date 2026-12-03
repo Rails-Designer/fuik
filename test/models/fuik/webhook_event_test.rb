@@ -80,5 +80,68 @@ module Fuik
       Fuik.webhook_processing_job_class = original
       Test::ProcessingJob.performed = false
     end
+
+    test "cleanup deletes events older than the retention period" do
+      stale = create_event(created_at: 31.days.ago)
+
+      assert_equal 1, WebhookEvent.cleanup(retention: 30.days, pause: 0)
+      assert_not WebhookEvent.exists?(stale.id)
+    end
+
+    test "cleanup keeps events newer than the retention period" do
+      fresh = create_event(created_at: 29.days.ago)
+
+      assert_equal 0, WebhookEvent.cleanup(retention: 30.days, pause: 0)
+      assert WebhookEvent.exists?(fresh.id)
+    end
+
+    test "cleanup keeps an event exactly retention old" do
+      boundary = nil
+
+      travel_to Time.utc(2026, 1, 1) do
+        boundary = create_event(created_at: Time.current)
+      end
+
+      travel_to Time.utc(2026, 1, 31) do
+        assert_equal 0, WebhookEvent.cleanup(retention: 30.days, pause: 0)
+        assert WebhookEvent.exists?(boundary.id)
+      end
+    end
+
+    test "cleanup does nothing and returns 0 when retention is nil" do
+      stale = create_event(created_at: 100.days.ago)
+
+      assert_equal 0, WebhookEvent.cleanup(retention: nil, pause: 0)
+      assert WebhookEvent.exists?(stale.id)
+    end
+
+    test "cleanup deletes across multiple batches" do
+      5.times { |index| create_event(created_at: 31.days.ago, suffix: "stale_#{index}") }
+
+      assert_equal 5, WebhookEvent.cleanup(retention: 30.days, batch_size: 2, pause: 0)
+      assert_equal 0, WebhookEvent.where(created_at: ...30.days.ago).count
+    end
+
+    test "cleanup raises for non-positive retention" do
+      assert_raises(ArgumentError) { WebhookEvent.cleanup(retention: 0, pause: 0) }
+      assert_raises(ArgumentError) { WebhookEvent.cleanup(retention: -1.day, pause: 0) }
+    end
+
+    test "cleanup raises for non-positive batch size" do
+      assert_raises(ArgumentError) { WebhookEvent.cleanup(retention: 30.days, batch_size: 0, pause: 0) }
+    end
+
+    private
+
+    def create_event(created_at:, suffix: SecureRandom.hex(4))
+      WebhookEvent.create!(
+        provider: "cleanup_test",
+        event_id: "evt_cleanup_#{suffix}",
+        event_type: "test",
+        body: {}.to_json,
+        headers: {},
+        created_at: created_at
+      )
+    end
   end
 end
